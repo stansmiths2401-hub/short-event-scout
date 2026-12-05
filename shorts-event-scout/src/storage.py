@@ -11,7 +11,7 @@ from src.config import DB_PATH
 
 
 class ScoutStorage:
-    """Lightweight SQLite store (~1 KB/video). Zero background daemon required."""
+    """Lightweight SQLite store (~1 KB/video). Includes seamless v1 -> v2 schema migration."""
 
     def __init__(self, db_path: str = DB_PATH) -> None:
         self.db_path = db_path
@@ -22,6 +22,11 @@ class ScoutStorage:
         conn.row_factory = sqlite3.Row
         return conn
 
+    def _ensure_column(self, conn: sqlite3.Connection, table: str, col_name: str, col_def: str) -> None:
+        existing = {row["name"] for row in conn.execute(f"PRAGMA table_info({table})").fetchall()}
+        if col_name not in existing:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN {col_name} {col_def}")
+
     def _init_schema(self) -> None:
         with self._connect() as conn:
             conn.executescript(
@@ -30,6 +35,7 @@ class ScoutStorage:
                     video_id TEXT PRIMARY KEY,
                     game_name TEXT NOT NULL,
                     event_summary TEXT NOT NULL,
+                    research_query TEXT DEFAULT '',
                     model_used TEXT DEFAULT '',
                     updated_at TEXT NOT NULL
                 );
@@ -46,6 +52,7 @@ class ScoutStorage:
                     upload_date TEXT NOT NULL,
                     age_days INTEGER NOT NULL,
                     transcript_snippet TEXT DEFAULT '',
+                    description_snippet TEXT DEFAULT '',
                     transcript_status TEXT DEFAULT '',
                     fallback_title TEXT DEFAULT '',
                     link TEXT NOT NULL,
@@ -58,12 +65,15 @@ class ScoutStorage:
                 );
                 """
             )
+            # Safe forward migration if upgrading from v1 SQLite database
+            self._ensure_column(conn, "ai_events", "research_query", "TEXT DEFAULT ''")
+            self._ensure_column(conn, "last_scan_videos", "description_snippet", "TEXT DEFAULT ''")
 
     # ------------------------------------------------------------------
     # Per-Video AI Cache (Token Saver)
     # ------------------------------------------------------------------
     def get_cached_events(self, video_ids: Optional[Iterable[str]] = None) -> Dict[str, Dict[str, str]]:
-        """Return {video_id: {game_name, event_summary, model_used, updated_at}}."""
+        """Return {video_id: {game_name, event_summary, research_query, model_used, updated_at}}."""
         with self._connect() as conn:
             if video_ids is None:
                 rows = conn.execute("SELECT * FROM ai_events").fetchall()
@@ -81,6 +91,7 @@ class ScoutStorage:
             r["video_id"]: {
                 "game_name": r["game_name"],
                 "event_summary": r["event_summary"],
+                "research_query": r["research_query"] or "",
                 "model_used": r["model_used"],
                 "updated_at": r["updated_at"],
             }
@@ -93,7 +104,7 @@ class ScoutStorage:
         return {r["video_id"] for r in rows}
 
     def upsert_ai_events(self, records: List[Dict[str, str]], model_used: str = "") -> int:
-        """Save or update extracted events per video_id."""
+        """Save or overwrite extracted events per video_id."""
         if not records:
             return 0
         now_iso = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -102,6 +113,7 @@ class ScoutStorage:
                 str(r["video_id"]).strip(),
                 str(r["game_name"]).strip(),
                 str(r["event_summary"]).strip(),
+                str(r.get("research_query", "")).strip(),
                 model_used,
                 now_iso,
             )
@@ -114,11 +126,14 @@ class ScoutStorage:
         with self._connect() as conn:
             conn.executemany(
                 """
-                INSERT INTO ai_events (video_id, game_name, event_summary, model_used, updated_at)
-                VALUES (?, ?, ?, ?, ?)
+                INSERT INTO ai_events (
+                    video_id, game_name, event_summary, research_query, model_used, updated_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?)
                 ON CONFLICT(video_id) DO UPDATE SET
                     game_name = excluded.game_name,
                     event_summary = excluded.event_summary,
+                    research_query = excluded.research_query,
                     model_used = excluded.model_used,
                     updated_at = excluded.updated_at
                 """,
@@ -135,7 +150,7 @@ class ScoutStorage:
         """Export entire AI event cache as compact JSON for manual backup across Cloud sleeps."""
         events = self.get_cached_events()
         payload = {
-            "schema_version": 1,
+            "schema_version": 2,
             "exported_at": datetime.now().isoformat(timespec="seconds"),
             "count": len(events),
             "events": events,
@@ -143,7 +158,7 @@ class ScoutStorage:
         return json.dumps(payload, ensure_ascii=False, indent=2).encode("utf-8")
 
     def import_cache_json(self, raw_bytes: bytes) -> Tuple[int, Optional[str]]:
-        """Restore AI event cache from an exported JSON file."""
+        """Restore AI event cache from an exported JSON file (supports both v1 and v2 backups)."""
         try:
             data = json.loads(raw_bytes.decode("utf-8"))
             events_map = data.get("events", data) if isinstance(data, dict) else {}
@@ -158,6 +173,7 @@ class ScoutStorage:
                             "video_id": vid_id,
                             "game_name": item.get("game_name", "Unknown"),
                             "event_summary": item.get("event_summary", ""),
+                            "research_query": item.get("research_query", ""),
                         }
                     )
             saved = self.upsert_ai_events(records, model_used="imported")
@@ -188,6 +204,7 @@ class ScoutStorage:
                             str(r["upload_date"]),
                             int(r["age_days"]),
                             str(r.get("transcript_snippet", "")),
+                            str(r.get("description_snippet", "")),
                             str(r.get("transcript_status", "")),
                             str(r.get("fallback_title", "")),
                             str(r["link"]),
@@ -199,8 +216,9 @@ class ScoutStorage:
                     INSERT INTO last_scan_videos (
                         video_id, channel, views, rolling_median, outlier_score,
                         priority_score, zone_code, zone_label, upload_date, age_days,
-                        transcript_snippet, transcript_status, fallback_title, link, rank_order
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        transcript_snippet, description_snippet, transcript_status,
+                        fallback_title, link, rank_order
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     rows,
                 )
@@ -233,6 +251,8 @@ class ScoutStorage:
             return pd.DataFrame(), meta
 
         df = pd.DataFrame([dict(r) for r in video_rows])
+        if "description_snippet" not in df.columns:
+            df["description_snippet"] = ""
         return df, meta
 
     def clear_last_scan(self) -> None:

@@ -1,31 +1,9 @@
-# Shorts Event Scout
+# Shorts Event Scout (v2)
 
-YouTube Shorts Outlier Radar & Gaming Event Extractor — tối ưu riêng cho **Gemini API Free Tier** và triển khai trên **Streamlit Community Cloud**.
+YouTube Shorts Outlier Radar & Gaming Event Extractor — tối ưu cho **Gemini API Free Tier** và triển khai trên **Streamlit Community Cloud**.
 
-## Cấu trúc dự án
-
-```text
-shorts-event-scout/
-├── .streamlit/config.toml   # SaaS Dark Theme chuẩn hóa
-├── src/
-│   ├── config.py            # Mốc thời gian P1 (60-180d), P2 (180-540d) & danh sách Gemini Free
-│   ├── storage.py           # SQLite tự khôi phục khi F5 + Cache sự kiện riêng từng video_id
-│   ├── scraper.py           # yt-dlp quét phẳng /shorts + 4 luồng lấy ngày đăng & 250 ký tự thoại
-│   ├── outlier.py           # Rolling Median (cụm 41 Shorts) + trọng số P1 (x1.5)
-│   ├── ai_extractor.py      # Nén payload TSV + chỉ gửi video CHƯA có trong cache
-│   └── ui/
-│       ├── styles.py        # Design tokens CSS & tabular-nums
-│       └── components.py    # Header, KPI Strip, Sidebar & Backup/Restore Cache
-├── app.py                   # Entrypoint chính
-├── requirements.txt
-└── .gitignore
-```
-
-## Triển khai trên Streamlit Cloud (GitHub)
-
-1. Giải nén file `.zip` và đẩy toàn bộ các file/thư mục bên trong `shorts-event-scout/` lên thư mục gốc của repo GitHub.
-2. Trên **Streamlit Community Cloud**, chọn **Main file path** là `app.py`.
-3. Vào **Settings -> Secrets** của app và dán:
-   ```toml
-   GEMINI_API_KEY = "AIzaSy..."
-   ```
+## Điểm mới ở bản v2
+- **Thông tin sự kiện chính xác & tra cứu Google 1-click:** Tự động lấy thêm mô tả video (0 thêm request) + Prompt mới bắt Gemini trả về đúng tên thật/nhân vật/boss/glitch/năm kèm cột **Từ khóa Google (EN)** và link **Tra Google**.
+- **Hiển thị Tiêu đề video trực tiếp:** Thay cột `Vùng` bằng `Tiêu đề video` ở cả Tab 1 (Radar) và Tab 2 (Kho Chủ Đề).
+- **Lọc linh hoạt & Trích xuất lại:** Tách rõ `Chỉ P1`, `Chỉ P2`, `Cả P1 + P2 (theo Điểm ưu tiên)`, `Đồng bộ bộ lọc Tab 1`, kèm tùy chọn **Trích xuất lại (ghi đè Cache cũ)**.
+- **Viết tắt Views gọn gàng:** Hiển thị `18M`, `9.9M`, `768K` thay cho chuỗi số dài.

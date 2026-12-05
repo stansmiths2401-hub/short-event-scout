@@ -1,13 +1,14 @@
-"""Shorts Event Scout — Main Application Entrypoint."""
+"""Shorts Event Scout — Main Application Entrypoint (v2)."""
 
 from datetime import datetime
 from typing import List
+from urllib.parse import quote_plus
 
 import pandas as pd
 import streamlit as st
 
 from src.ai_extractor import build_manual_copy_prompt, extract_events_with_cache
-from src.config import APP_TITLE, DEFAULT_LANGUAGES
+from src.config import APP_TITLE, DEFAULT_LANGUAGES, format_compact_views
 from src.outlier import apply_time_priority_ranking, compute_channel_outliers
 from src.scraper import (
     enrich_outliers_concurrently,
@@ -87,7 +88,7 @@ if controls["run_scan"]:
 
     def _on_enrich_progress(done: int, total: int) -> None:
         pct = 45 + int((done / max(total, 1)) * 52)
-        progress.progress(pct, text=f"Đa luồng kiểm tra ngày đăng & 250 ký tự thoại ({done}/{total})...")
+        progress.progress(pct, text=f"Đa luồng kiểm tra ngày đăng, mô tả & thoại ({done}/{total})...")
 
     df_enriched, ip_blocked = enrich_outliers_concurrently(
         df_candidates=df_candidates,
@@ -126,6 +127,8 @@ cached_map = storage.get_cached_events(df_scan["video_id"].tolist())
 df_scan["is_cached"] = df_scan["video_id"].isin(cached_map.keys())
 df_scan["game_name"] = df_scan["video_id"].map(lambda x: cached_map.get(x, {}).get("game_name", ""))
 df_scan["event_summary"] = df_scan["video_id"].map(lambda x: cached_map.get(x, {}).get("event_summary", ""))
+df_scan["research_query"] = df_scan["video_id"].map(lambda x: cached_map.get(x, {}).get("research_query", ""))
+df_scan["views_compact"] = df_scan["views"].apply(format_compact_views)
 df_scan["status_display"] = [
     format_status_label(st_code, is_c)
     for st_code, is_c in zip(df_scan["transcript_status"], df_scan["is_cached"])
@@ -139,7 +142,7 @@ render_kpi_strip(
 )
 
 if meta.get("ip_blocked"):
-    st.info("IP máy chủ tạm bị giới hạn phụ đề ở một số video — hệ thống tự chuyển sang chế độ dự phòng không gián đoạn.")
+    st.info("IP máy chủ tạm bị giới hạn phụ đề — hệ thống tự dùng Tiêu đề + Mô tả video để Gemini vẫn nhận diện sự kiện chính xác.")
 
 # ------------------------------------------------------------------------------
 # 3. DUAL-VIEW WORKSPACE: OUTLIER RADAR & AI EVENT EXTRACTOR
@@ -154,15 +157,16 @@ with tab_radar:
         "Lọc theo phân vùng thời gian:",
         options=available_zones,
         default=default_zones,
+        key="radar_selected_zones",
     )
     df_radar = df_scan[df_scan["zone_label"].isin(selected_zones)].reset_index(drop=True)
 
     radar_view = df_radar[
         [
-            "zone_label",
+            "fallback_title",
             "priority_score",
             "outlier_score",
-            "views",
+            "views_compact",
             "upload_date",
             "age_days",
             "channel",
@@ -171,10 +175,10 @@ with tab_radar:
         ]
     ].rename(
         columns={
-            "zone_label": "Vùng ưu tiên",
+            "fallback_title": "Tiêu đề video",
             "priority_score": "Điểm ưu tiên",
             "outlier_score": "Outlier (x)",
-            "views": "Views",
+            "views_compact": "Views",
             "upload_date": "Ngày đăng",
             "age_days": "Tuổi (ngày)",
             "channel": "Kênh",
@@ -186,9 +190,9 @@ with tab_radar:
     st.dataframe(
         radar_view,
         use_container_width=True,
-        height=470,
+        height=480,
         column_config={
-            "Views": st.column_config.NumberColumn(format="%d"),
+            "Tiêu đề video": st.column_config.TextColumn("Tiêu đề video", width="large"),
             "Outlier (x)": st.column_config.NumberColumn(format="%.2fx"),
             "Điểm ưu tiên": st.column_config.NumberColumn(format="%.2f"),
             "Shorts": st.column_config.LinkColumn("Mở Shorts", display_text="Xem ↗"),
@@ -196,99 +200,147 @@ with tab_radar:
     )
 
 with tab_events:
-    col_scope, col_limit = st.columns([1.8, 1.2])
+    col_scope, col_limit = st.columns([2.2, 1.0])
     with col_scope:
         scope_choice = st.radio(
-            "Phạm vi trích xuất sự kiện:",
+            "Phạm vi lọc video để trích xuất:",
             options=[
-                "Chỉ P1 (60–180 ngày) — Ưu tiên nhất",
-                "Cả P1 + P2 (60–540 ngày)",
+                "Chỉ P1 (60–180d)",
+                "Chỉ P2 (180–540d)",
+                "Cả P1 + P2 (xếp theo Điểm ưu tiên)",
+                "Đồng bộ bộ lọc Tab 1",
             ],
             index=0,
             horizontal=True,
         )
 
-    if scope_choice.startswith("Chỉ P1"):
-        df_pool = df_scan[df_scan["zone_code"] == "P1"].copy()
+    if scope_choice == "Chỉ P1 (60–180d)":
+        df_pool = df_scan[df_scan["zone_code"] == "P1"].sort_values(
+            by=["priority_score", "views"], ascending=[False, False]
+        ).copy()
+    elif scope_choice == "Chỉ P2 (180–540d)":
+        df_pool = df_scan[df_scan["zone_code"] == "P2"].sort_values(
+            by=["priority_score", "views"], ascending=[False, False]
+        ).copy()
+    elif scope_choice == "Cả P1 + P2 (xếp theo Điểm ưu tiên)":
+        df_pool = df_scan[df_scan["zone_code"].isin(["P1", "P2"])].sort_values(
+            by=["priority_score", "views"], ascending=[False, False]
+        ).copy()
     else:
-        df_pool = df_scan[df_scan["zone_code"].isin(["P1", "P2"])].copy()
+        synced_zones = st.session_state.get("radar_selected_zones", available_zones)
+        df_pool = df_scan[df_scan["zone_label"].isin(synced_zones)].sort_values(
+            by=["priority_score", "views"], ascending=[False, False]
+        ).copy()
 
     with col_limit:
-        max_pick = min(30, len(df_pool))
+        max_pick = min(80, len(df_pool))
         if max_pick > 1:
             batch_limit = st.slider("Số Top video xử lý:", 1, max_pick, min(20, max_pick))
         else:
             batch_limit = max_pick
 
     if df_pool.empty:
-        st.warning("Chưa có Short nào nằm trong phân vùng thời gian đã chọn. Thử mở rộng sang P1 + P2 hoặc tăng số video quét.")
+        st.warning("Chưa có Short nào nằm trong phân vùng lọc này. Hãy đổi bộ lọc hoặc tăng số Shorts quét ở Sidebar.")
     else:
         df_batch = df_pool.head(batch_limit).reset_index(drop=True)
         uncached_df = df_batch[~df_batch["is_cached"]].reset_index(drop=True)
         already_cached = len(df_batch) - len(uncached_df)
 
-        st.markdown(
-            f'<div class="panel-note">'
-            f'Đang chọn <b>{len(df_batch)}</b> Shorts: <b>{already_cached}</b> đã có sẵn trong SQLite (0 token) • '
-            f'Chỉ cần gửi <b>{len(uncached_df)}</b> video mới lên <code>{controls["model_name"]}</code>.'
-            f'</div>',
-            unsafe_allow_html=True,
+        force_refresh = st.checkbox(
+            f"Trích xuất lại toàn bộ {len(df_batch)} video đang lọc (ghi đè Cache cũ để lấy chi tiết sự kiện & từ khóa Google mới)",
+            value=False,
         )
+        send_df = df_batch if force_refresh else uncached_df
+        send_count = len(send_df)
+
+        if force_refresh:
+            note_html = (
+                f'Chế độ <b>Trích xuất lại (Ghi đè Cache)</b>: sẽ gửi cả <b>{send_count}</b> video đang lọc '
+                f'lên <code>{controls["model_name"]}</code> để cập nhật thông tin sự kiện chi tiết hơn.'
+            )
+        else:
+            note_html = (
+                f'Đang lọc <b>{len(df_batch)}</b> Shorts (<i>{scope_choice}</i>): '
+                f'<b>{already_cached}</b> đã có trong Cache (0 token) • '
+                f'<b>{send_count}</b> video mới sẽ gửi lên <code>{controls["model_name"]}</code>.'
+            )
+        st.markdown(f'<div class="panel-note">{note_html}</div>', unsafe_allow_html=True)
 
         act1, act2 = st.columns(2)
         with act1:
+            if force_refresh:
+                btn_label = f"Trích xuất lại {send_count} video (Ghi đè Cache)"
+            elif send_count > 0:
+                btn_label = f"Trích xuất {send_count} video mới bằng Gemini"
+            else:
+                btn_label = "Tất cả đã có trong Cache (Tick ô trên để trích xuất lại)"
+
             run_ai = st.button(
-                f"Trích xuất {len(uncached_df)} video mới bằng Gemini" if len(uncached_df) > 0 else "Tất cả đã có trong Cache (0 token)",
+                btn_label,
                 type="primary",
                 use_container_width=True,
-                disabled=(len(uncached_df) == 0),
+                disabled=(send_count == 0),
             )
         with act2:
             show_prompt = st.button(
                 "Xem Prompt siêu nén (Copy dùng ngoài)",
                 use_container_width=True,
-                disabled=(len(uncached_df) == 0),
+                disabled=(send_count == 0),
             )
 
         if run_ai:
-            with st.spinner(f"Đang gửi {len(uncached_df)} video mới sang {controls['model_name']}..."):
+            with st.spinner(f"Đang gửi {send_count} video sang {controls['model_name']}..."):
                 res = extract_events_with_cache(
                     df_target=df_batch,
                     storage=storage,
                     api_key=controls["api_key"],
                     model_name=controls["model_name"],
+                    force_refresh=force_refresh,
                 )
             if res["ok"]:
-                st.success(f"Đã trích xuất & lưu {res.get('saved_new', 0)} sự kiện mới vào SQLite.")
+                st.success(f"Đã trích xuất & lưu {res.get('saved_new', 0)} sự kiện vào SQLite.")
                 st.rerun()
             else:
                 st.error(res["error"])
 
-        if show_prompt and not uncached_df.empty:
-            with st.expander("Prompt đã nén tối đa (chỉ gồm các video chưa có trong Cache)", expanded=True):
-                st.code(build_manual_copy_prompt(uncached_df), language="text")
+        if show_prompt and not send_df.empty:
+            with st.expander("Prompt đã nén tối đa (Copy dán sang Gemini/ChatGPT)", expanded=True):
+                st.code(build_manual_copy_prompt(send_df), language="text")
 
-        # Render extracted events table (combines cached + newly extracted)
+        # Render extracted events table (shows current filtered scope immediately)
         df_extracted = df_batch[df_batch["event_summary"].str.len() > 0].copy()
         if not df_extracted.empty:
+            df_extracted["google_link"] = df_extracted.apply(
+                lambda r: (
+                    f"https://www.google.com/search?q={quote_plus(r['research_query'])}"
+                    if str(r.get("research_query", "")).strip()
+                    else f"https://www.google.com/search?q={quote_plus(str(r.get('game_name', '')) + ' ' + str(r.get('fallback_title', '')))}"
+                ),
+                axis=1,
+            )
+
             events_view = df_extracted[
                 [
-                    "zone_label",
+                    "fallback_title",
                     "game_name",
                     "event_summary",
+                    "research_query",
+                    "google_link",
                     "outlier_score",
-                    "views",
+                    "views_compact",
                     "upload_date",
                     "channel",
                     "link",
                 ]
             ].rename(
                 columns={
-                    "zone_label": "Vùng",
+                    "fallback_title": "Tiêu đề video",
                     "game_name": "Tên Game",
-                    "event_summary": "Chủ đề / Sự kiện gốc",
+                    "event_summary": "Chi tiết sự kiện / News",
+                    "research_query": "Từ khóa Google (EN)",
+                    "google_link": "Tra Google",
                     "outlier_score": "Outlier (x)",
-                    "views": "Views",
+                    "views_compact": "Views",
                     "upload_date": "Ngày đăng",
                     "channel": "Kênh",
                     "link": "Shorts",
@@ -297,14 +349,21 @@ with tab_events:
             st.dataframe(
                 events_view,
                 use_container_width=True,
-                height=440,
+                height=460,
                 column_config={
-                    "Views": st.column_config.NumberColumn(format="%d"),
+                    "Tiêu đề video": st.column_config.TextColumn("Tiêu đề video", width="medium"),
+                    "Chi tiết sự kiện / News": st.column_config.TextColumn("Chi tiết sự kiện / News", width="large"),
+                    "Từ khóa Google (EN)": st.column_config.TextColumn("Từ khóa Google (EN)", width="medium"),
+                    "Tra Google": st.column_config.LinkColumn("Tra Google", display_text="Search ↗"),
                     "Outlier (x)": st.column_config.NumberColumn(format="%.2fx"),
                     "Shorts": st.column_config.LinkColumn("Mở Shorts", display_text="Xem ↗"),
                 },
             )
-            csv_data = events_view.to_csv(index=False).encode("utf-8-sig")
+
+            export_df = events_view.copy()
+            export_df["Views (Số gốc)"] = df_extracted["views"].values
+            export_df["Vùng ưu tiên"] = df_extracted["zone_label"].values
+            csv_data = export_df.to_csv(index=False).encode("utf-8-sig")
             st.download_button(
                 label="Xuất danh sách sự kiện (.csv)",
                 data=csv_data,
@@ -312,4 +371,4 @@ with tab_events:
                 mime="text/csv",
             )
         else:
-            st.caption("Bấm nút trích xuất phía trên để AI xuất bảng Tên Game & Chủ đề sự kiện.")
+            st.caption("Nhóm lọc này chưa có video nào được trích xuất. Bấm nút màu xanh phía trên để Gemini trích xuất.")

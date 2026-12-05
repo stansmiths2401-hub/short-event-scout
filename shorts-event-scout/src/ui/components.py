@@ -128,10 +128,10 @@ def render_sidebar(storage: ScoutStorage) -> Dict:
         max_enrich = st.slider(
             "Top Outlier kiểm tra ngày & thoại",
             min_value=10,
-            max_value=80,
-            value=40,
+            max_value=120,
+            value=50,
             step=5,
-            help="Chạy 4 luồng song song. Chỉ bóc 250 ký tự thoại cho video thuộc khung 60–540 ngày và chưa có trong cache.",
+            help="Chạy 4 luồng song song. Tự động lấy thêm mô tả video nếu IP bị chặn phụ đề.",
         )
 
         st.markdown("### 3. Gemini API (Free Tier)")
@@ -151,6 +151,7 @@ def render_sidebar(storage: ScoutStorage) -> Dict:
             "Model trích xuất:",
             options=GEMINI_FREE_MODELS,
             index=0,
+            help="Khuyên dùng gemini-3.8-flash hoặc gemini-4-hydrogen để ra tên sự kiện/nhân vật chính xác nhất.",
         )
 
         st.markdown("")
@@ -160,7 +161,7 @@ def render_sidebar(storage: ScoutStorage) -> Dict:
             use_container_width=True,
         )
 
-        # Backup / Restore SQLite Cache (for Streamlit Cloud sleep protection)
+        # Backup / Restore SQLite Cache
         st.markdown("### 4. Quản Lý Cache (Tiết Kiệm Token)")
         cached_cnt = storage.count_cached_events()
         st.download_button(
@@ -212,9 +213,8 @@ def render_empty_state() -> None:
             <h4>Sẵn sàng săn Gaming Events trên YouTube Shorts</h4>
             <p>
                 Nhập danh sách kênh đối thủ ở thanh bên trái rồi bấm <b>Bắt đầu quét Shorts</b>.
-                Hệ thống sẽ tự lọc thuần theo <b>Views (Rolling Median)</b>, ưu tiên cao nhất khung
-                <b>60–180 ngày (P1)</b>, chỉ bóc 250 ký tự thoại cần thiết và lưu Cache riêng từng
-                <code>video_id</code> vào SQLite để không mất phiên khi nhấn F5.
+                Hệ thống lọc thuần theo <b>Views (Rolling Median)</b>, ưu tiên khung <b>60–180 ngày (P1)</b>,
+                tự lấy mô tả + thoại rút gọn cho Gemini trích xuất đầy đủ <b>Tên sự kiện &amp; Từ khóa Google Research</b>.
             </p>
         </div>
         """,
@@ -227,8 +227,9 @@ def format_status_label(transcript_status: str, is_cached: bool) -> str:
         return "Đã có sự kiện (0 token)"
     mapping = {
         "ok": "Sẵn sàng (Có thoại)",
-        "fallback": "Sẵn sàng (Dự phòng)",
-        "ip_blocked": "Dự phòng (IP giới hạn)",
+        "desc_only": "Sẵn sàng (Có mô tả)",
+        "fallback": "Sẵn sàng (Tiêu đề)",
+        "ip_blocked": "Sẵn sàng (Tiêu đề)",
         "skipped_window": "Ngoài khung 60–540d",
         "cached": "Đã có sự kiện (0 token)",
     }

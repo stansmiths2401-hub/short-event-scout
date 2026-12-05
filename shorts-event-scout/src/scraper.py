@@ -12,6 +12,7 @@ import yt_dlp
 from youtube_transcript_api import YouTubeTranscriptApi
 
 from src.config import (
+    DESCRIPTION_MAX_CHARS,
     IP_BLOCK_THRESHOLD,
     MAX_ENRICH_WORKERS,
     PRIORITY_1_MIN_DAYS,
@@ -65,7 +66,7 @@ def fetch_channel_shorts_flat(
     base_url: str,
     max_videos: int,
 ) -> Tuple[str, List[Dict], Optional[str]]:
-    """Fast flat scrape of /shorts tab: extracts only video_id, views, and fallback_title."""
+    """Fast flat scrape of /shorts tab: extracts video_id, views, and title."""
     target_url = f"{base_url}/shorts"
     ydl_opts = {
         "extract_flat": True,
@@ -120,6 +121,25 @@ def fetch_channel_shorts_flat(
     return channel_name, records, None
 
 
+def _clean_description_snippet(raw_desc: str, max_chars: int = DESCRIPTION_MAX_CHARS) -> str:
+    """Strip URLs, hashtags, and subscribe boilerplate to keep only factual event context."""
+    if not raw_desc:
+        return ""
+    text = re.sub(r"https?://\S+", " ", str(raw_desc))
+    text = re.sub(r"#\w+", " ", text)
+    # Remove common subscribe/promo lines
+    clean_lines = []
+    for line in text.splitlines():
+        low = line.strip().lower()
+        if not low:
+            continue
+        if any(k in low for k in ("subscribe", "follow me", "discord", "patreon", "merch", "business inquiries", "music:")):
+            continue
+        clean_lines.append(line.strip())
+    merged = re.sub(r"\s+", " ", " ".join(clean_lines)).strip()
+    return merged[:max_chars]
+
+
 def _clean_transcript_text(raw_segments: List[Dict], max_chars: int) -> str:
     """Clean auto-captions ([Music], filler noise, duplicate consecutive words) and trim."""
     parts: List[str] = []
@@ -131,7 +151,6 @@ def _clean_transcript_text(raw_segments: List[Dict], max_chars: int) -> str:
         txt = re.sub(r"\s+", " ", txt.replace("\n", " ")).strip()
         if not txt:
             continue
-        # Remove immediate repeated stutter words from auto-ASR (e.g. "the the")
         cleaned_words = []
         for w in txt.split(" "):
             if w.lower() != prev_word:
@@ -148,8 +167,8 @@ def _clean_transcript_text(raw_segments: List[Dict], max_chars: int) -> str:
     return " ".join(parts).strip()[:max_chars]
 
 
-def _fetch_single_upload_date(video_id: str) -> Optional[datetime]:
-    """Fetch exact upload date for a single Short."""
+def _fetch_single_metadata(video_id: str) -> Tuple[Optional[datetime], str]:
+    """Fetch upload_date AND clean description snippet in ONE yt-dlp call (0 extra requests)."""
     ydl_opts = {
         "quiet": True,
         "no_warnings": True,
@@ -163,11 +182,15 @@ def _fetch_single_upload_date(video_id: str) -> Optional[datetime]:
                 download=False,
             )
             raw_date = info.get("upload_date")
-            if raw_date and len(str(raw_date)) == 8:
-                return datetime.strptime(str(raw_date), "%Y%m%d")
+            pub_dt = (
+                datetime.strptime(str(raw_date), "%Y%m%d")
+                if raw_date and len(str(raw_date)) == 8
+                else None
+            )
+            desc_snippet = _clean_description_snippet(info.get("description") or "")
+            return pub_dt, desc_snippet
     except Exception:
-        pass
-    return None
+        return None, ""
 
 
 def _fetch_single_transcript(
@@ -212,11 +235,11 @@ def enrich_outliers_concurrently(
 ) -> Tuple[pd.DataFrame, bool]:
     """
     Conditional multi-threaded enrichment:
-    1. Fetch upload_date across 4 workers.
+    1. Fetch upload_date + description_snippet across 4 workers (single yt-dlp call).
     2. Short-circuit transcript fetch if:
        - Video is outside 60-540 days window, OR
-       - Video is already cached in SQLite ai_events (saves time & IP quota), OR
-       - IP block circuit breaker has tripped.
+       - Video is already cached in SQLite ai_events, OR
+       - IP block circuit breaker has tripped (gracefully relies on title + description_snippet).
     """
     if df_candidates.empty:
         return df_candidates, False
@@ -226,8 +249,8 @@ def enrich_outliers_concurrently(
     lock = threading.Lock()
     state = {"consec_ip_blocks": 0, "ip_blocked": False}
 
-    def process_row(idx: int, video_id: str) -> Tuple[int, str, int, str, str]:
-        pub_dt = _fetch_single_upload_date(video_id)
+    def process_row(idx: int, video_id: str) -> Tuple[int, str, int, str, str, str]:
+        pub_dt, desc_snip = _fetch_single_metadata(video_id)
         if pub_dt:
             upload_str = pub_dt.strftime("%Y-%m-%d")
             age_days = max(0, (now - pub_dt).days)
@@ -238,14 +261,15 @@ def enrich_outliers_concurrently(
         in_window = PRIORITY_1_MIN_DAYS <= age_days <= PRIORITY_2_MAX_DAYS
 
         if video_id in cached_video_ids:
-            return idx, upload_str, age_days, "", "cached"
+            return idx, upload_str, age_days, "", desc_snip, "cached"
         if not in_window:
-            return idx, upload_str, age_days, "", "skipped_window"
+            return idx, upload_str, age_days, "", desc_snip, "skipped_window"
 
         with lock:
             blocked_now = state["ip_blocked"]
         if blocked_now:
-            return idx, upload_str, age_days, "", "ip_blocked"
+            status_code = "desc_only" if desc_snip else "ip_blocked"
+            return idx, upload_str, age_days, "", desc_snip, status_code
 
         snippet, status = _fetch_single_transcript(
             video_id, languages=languages, max_chars=TRANSCRIPT_MAX_CHARS
@@ -258,11 +282,14 @@ def enrich_outliers_concurrently(
             else:
                 state["consec_ip_blocks"] = 0
 
+        if status != "ok" and desc_snip:
+            status = "desc_only"
+
         time.sleep(0.08)
-        return idx, upload_str, age_days, snippet, status
+        return idx, upload_str, age_days, snippet, desc_snip, status
 
     total = len(df)
-    results: Dict[int, Tuple[str, int, str, str]] = {}
+    results: Dict[int, Tuple[str, int, str, str, str]] = {}
 
     with ThreadPoolExecutor(max_workers=MAX_ENRICH_WORKERS) as executor:
         futures = {
@@ -271,8 +298,8 @@ def enrich_outliers_concurrently(
         }
         completed = 0
         for fut in as_completed(futures):
-            idx, u_str, age, snip, st_code = fut.result()
-            results[idx] = (u_str, age, snip, st_code)
+            idx, u_str, age, snip, desc_snip, st_code = fut.result()
+            results[idx] = (u_str, age, snip, desc_snip, st_code)
             completed += 1
             if progress_cb:
                 progress_cb(completed, total)
@@ -280,6 +307,7 @@ def enrich_outliers_concurrently(
     df["upload_date"] = [results[i][0] for i in range(total)]
     df["age_days"] = [results[i][1] for i in range(total)]
     df["transcript_snippet"] = [results[i][2] for i in range(total)]
-    df["transcript_status"] = [results[i][3] for i in range(total)]
+    df["description_snippet"] = [results[i][3] for i in range(total)]
+    df["transcript_status"] = [results[i][4] for i in range(total)]
 
     return df, state["ip_blocked"]

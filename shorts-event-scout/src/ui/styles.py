@@ -26,7 +26,7 @@ DESIGN_SYSTEM_CSS = """
     .block-container {
         padding-top: 1.5rem;
         padding-bottom: 2.5rem;
-        max-width: 1380px;
+        max-width: 1420px;
     }
 
     /* Sidebar polish */

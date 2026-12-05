@@ -32,8 +32,9 @@ PRIORITY_1_MIN_DAYS = 60
 PRIORITY_1_MAX_DAYS = 180
 PRIORITY_2_MAX_DAYS = 540
 
-# Transcript & Concurrency limits
+# Transcript, Description & Concurrency limits
 TRANSCRIPT_MAX_CHARS = 250
+DESCRIPTION_MAX_CHARS = 220
 DEFAULT_LANGUAGES = ["en", "en-US", "en-GB"]
 MAX_ENRICH_WORKERS = 4
 IP_BLOCK_THRESHOLD = 3
@@ -70,15 +71,21 @@ def classify_age_days(age_days: int) -> TimeZoneSpec:
 
 
 def format_compact_views(num: float) -> str:
-    """Format view counts cleanly (e.g., 10.04M, 450.2K)."""
+    """Format view counts cleanly for fast scanning (e.g., 18M, 9.9M, 768K, 12.5K)."""
     try:
         val = float(num or 0)
     except (TypeError, ValueError):
         return "0"
+
     if val >= 1_000_000_000:
-        return f"{val / 1_000_000_000:.2f}B"
+        text = f"{val / 1_000_000_000:.2f}".rstrip("0").rstrip(".")
+        return f"{text}B"
     if val >= 1_000_000:
-        return f"{val / 1_000_000:.2f}M"
+        text = f"{val / 1_000_000:.1f}".rstrip("0").rstrip(".")
+        return f"{text}M"
+    if val >= 100_000:
+        return f"{int(round(val / 1_000))}K"
     if val >= 1_000:
-        return f"{val / 1_000:.1f}K"
+        text = f"{val / 1_000:.1f}".rstrip("0").rstrip(".")
+        return f"{text}K"
     return f"{int(val):,}"
