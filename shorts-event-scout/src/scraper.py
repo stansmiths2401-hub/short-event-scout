@@ -69,12 +69,14 @@ def fetch_channel_shorts_flat(
     """Fast flat scrape of /shorts tab: extracts video_id, views, and title."""
     target_url = f"{base_url}/shorts"
     ydl_opts = {
-        "extract_flat": True,
+      extract_flat": True,
         "quiet": True,
         "ignoreerrors": True,
         "no_warnings": True,
         "skip_download": True,
-        "playlistend": int(max_videos),
+    }
+    if int(max_videos) > 0:
+        ydl_opts["playlistend"] = int(max_videos)
     }
     try:
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
