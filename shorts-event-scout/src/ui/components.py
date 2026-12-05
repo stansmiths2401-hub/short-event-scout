@@ -97,8 +97,7 @@ def render_sidebar(storage: ScoutStorage) -> Dict:
             label_visibility="collapsed",
             placeholder="https://www.youtube.com/@PatchedOut\n@60SecondQuest",
         )
-        max_videos = st.slider(
-           scan_all = st.checkbox(
+        scan_all = st.checkbox(
             "Quét toàn bộ Shorts của kênh (không bỏ sót video cũ)",
             value=True,
             help="Tắt giới hạn để quét hết lịch sử kênh, tránh sót video triệu view đăng lâu.",
