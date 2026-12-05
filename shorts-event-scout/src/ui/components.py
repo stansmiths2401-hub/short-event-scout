@@ -98,12 +98,21 @@ def render_sidebar(storage: ScoutStorage) -> Dict:
             placeholder="https://www.youtube.com/@PatchedOut\n@60SecondQuest",
         )
         max_videos = st.slider(
-            "Số Shorts quét mỗi kênh",
-            min_value=100,
-            max_value=600,
-            value=350,
-            step=50,
-            help="300–400 Shorts thường phủ trọn 1.5 năm (540 ngày).",
+           scan_all = st.checkbox(
+            "Quét toàn bộ Shorts của kênh (không bỏ sót video cũ)",
+            value=True,
+            help="Tắt giới hạn để quét hết lịch sử kênh, tránh sót video triệu view đăng lâu.",
+        )
+        max_videos = (
+            0
+            if scan_all
+            else st.slider(
+                "Số Shorts quét mỗi kênh",
+                min_value=100,
+                max_value=2000,
+                value=600,
+                step=100,
+            )
         )
 
         st.markdown("### 2. Bộ Lọc Views")
