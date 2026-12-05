@@ -14,22 +14,18 @@ DESIGN_SYSTEM_CSS = """
         --text-secondary: #9CA3AF;
         --text-muted: #6B7280;
         --accent-p1: #10B981;
-        --accent-p1-bg: rgba(16, 185, 129, 0.12);
         --accent-p2: #F59E0B;
-        --accent-p2-bg: rgba(245, 158, 11, 0.12);
         --accent-info: #38BDF8;
         --radius-sm: 6px;
         --radius-md: 10px;
     }
 
-    /* Layout spacing */
     .block-container {
         padding-top: 1.5rem;
         padding-bottom: 2.5rem;
         max-width: 1420px;
     }
 
-    /* Sidebar polish */
     section[data-testid="stSidebar"] {
         background-color: #0E131D;
         border-right: 1px solid var(--border-subtle);
@@ -44,7 +40,6 @@ DESIGN_SYSTEM_CSS = """
         margin-bottom: 0.4rem;
     }
 
-    /* Compact SaaS Header */
     .app-header {
         display: flex;
         justify-content: space-between;
@@ -85,7 +80,6 @@ DESIGN_SYSTEM_CSS = """
         color: var(--text-secondary);
     }
 
-    /* Compact KPI Strip with tabular-nums */
     .kpi-grid {
         display: grid;
         grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -127,12 +121,10 @@ DESIGN_SYSTEM_CSS = """
         font-variant-numeric: tabular-nums;
     }
 
-    /* Tabular numbers inside dataframes */
     [data-testid="stDataFrame"] {
         font-variant-numeric: tabular-nums;
     }
 
-    /* Section divider label */
     .panel-note {
         font-size: 0.8rem;
         color: var(--text-secondary);
@@ -144,7 +136,6 @@ DESIGN_SYSTEM_CSS = """
         margin-bottom: 0.8rem;
     }
 
-    /* Empty onboarding card */
     .empty-state {
         background: var(--bg-surface);
         border: 1px dashed var(--border-strong);
@@ -166,7 +157,6 @@ DESIGN_SYSTEM_CSS = """
         line-height: 1.55;
     }
 
-    /* Responsive fallback */
     @media (max-width: 900px) {
         .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     }

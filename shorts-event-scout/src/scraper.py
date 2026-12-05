@@ -122,12 +122,11 @@ def fetch_channel_shorts_flat(
 
 
 def _clean_description_snippet(raw_desc: str, max_chars: int = DESCRIPTION_MAX_CHARS) -> str:
-    """Strip URLs, hashtags, and subscribe boilerplate to keep only factual event context."""
+    """Strip URLs, hashtags, and subscribe boilerplate to keep factual event context."""
     if not raw_desc:
         return ""
     text = re.sub(r"https?://\S+", " ", str(raw_desc))
     text = re.sub(r"#\w+", " ", text)
-    # Remove common subscribe/promo lines
     clean_lines = []
     for line in text.splitlines():
         low = line.strip().lower()
@@ -227,7 +226,7 @@ def _fetch_single_transcript(
         return "", "fallback"
 
 
-def enrich_outliers_concurrently(
+def enrich_shorts_concurrently(
     df_candidates: pd.DataFrame,
     cached_video_ids: Set[str],
     languages: List[str],
@@ -239,7 +238,7 @@ def enrich_outliers_concurrently(
     2. Short-circuit transcript fetch if:
        - Video is outside 60-540 days window, OR
        - Video is already cached in SQLite ai_events, OR
-       - IP block circuit breaker has tripped (gracefully relies on title + description_snippet).
+       - IP block circuit breaker has tripped.
     """
     if df_candidates.empty:
         return df_candidates, False

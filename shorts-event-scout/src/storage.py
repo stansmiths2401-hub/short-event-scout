@@ -11,7 +11,7 @@ from src.config import DB_PATH
 
 
 class ScoutStorage:
-    """Lightweight SQLite store (~1 KB/video). Includes seamless v1 -> v2 schema migration."""
+    """Lightweight SQLite store (~1 KB/video). Seamless schema migration from v1/v2 -> v3."""
 
     def __init__(self, db_path: str = DB_PATH) -> None:
         self.db_path = db_path
@@ -44,9 +44,9 @@ class ScoutStorage:
                     video_id TEXT PRIMARY KEY,
                     channel TEXT NOT NULL,
                     views INTEGER NOT NULL,
-                    rolling_median INTEGER NOT NULL,
-                    outlier_score REAL NOT NULL,
-                    priority_score REAL NOT NULL,
+                    rolling_median INTEGER DEFAULT 0,
+                    outlier_score REAL DEFAULT 0.0,
+                    priority_score REAL DEFAULT 0.0,
                     zone_code TEXT NOT NULL,
                     zone_label TEXT NOT NULL,
                     upload_date TEXT NOT NULL,
@@ -65,7 +65,7 @@ class ScoutStorage:
                 );
                 """
             )
-            # Safe forward migration if upgrading from v1 SQLite database
+            # Safe forward migration if upgrading from v1/v2 SQLite database
             self._ensure_column(conn, "ai_events", "research_query", "TEXT DEFAULT ''")
             self._ensure_column(conn, "last_scan_videos", "description_snippet", "TEXT DEFAULT ''")
 
@@ -158,7 +158,7 @@ class ScoutStorage:
         return json.dumps(payload, ensure_ascii=False, indent=2).encode("utf-8")
 
     def import_cache_json(self, raw_bytes: bytes) -> Tuple[int, Optional[str]]:
-        """Restore AI event cache from an exported JSON file (supports both v1 and v2 backups)."""
+        """Restore AI event cache from an exported JSON file."""
         try:
             data = json.loads(raw_bytes.decode("utf-8"))
             events_map = data.get("events", data) if isinstance(data, dict) else {}
@@ -196,9 +196,9 @@ class ScoutStorage:
                             str(r["video_id"]),
                             str(r["channel"]),
                             int(r["views"]),
-                            int(r["rolling_median"]),
-                            float(r["outlier_score"]),
-                            float(r["priority_score"]),
+                            0,
+                            0.0,
+                            0.0,
                             str(r["zone_code"]),
                             str(r["zone_label"]),
                             str(r["upload_date"]),
@@ -233,10 +233,10 @@ class ScoutStorage:
                 )
 
     def load_last_scan(self) -> Tuple[pd.DataFrame, Dict[str, Any]]:
-        """Restore latest scan DataFrame + metadata on page reload."""
+        """Restore latest scan DataFrame + metadata on page reload, sorted by views desc."""
         with self._connect() as conn:
             video_rows = conn.execute(
-                "SELECT * FROM last_scan_videos ORDER BY rank_order ASC"
+                "SELECT * FROM last_scan_videos ORDER BY views DESC, rank_order ASC"
             ).fetchall()
             meta_rows = conn.execute("SELECT key, value FROM app_meta").fetchall()
 

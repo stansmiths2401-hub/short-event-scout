@@ -1,10 +1,10 @@
-"""Application constants, time-priority thresholds, and Gemini model presets."""
+"""Application constants, time-window thresholds, and Gemini model presets."""
 
 from dataclasses import dataclass
 from typing import List
 
 APP_TITLE = "Shorts Event Scout"
-APP_SUBTITLE = "YouTube Shorts Outlier Radar & Gaming Event Extractor"
+APP_SUBTITLE = "YouTube Shorts Top Views Radar & Gaming Event Extractor"
 DB_PATH = "scout_store.db"
 
 # Default channels for quick onboarding
@@ -23,18 +23,15 @@ GEMINI_FREE_MODELS: List[str] = [
     "gemini-3-flash-preview",
 ]
 
-# Rolling Median window for fair historical outlier scoring
-ROLLING_MEDIAN_WINDOW = 41
-ROLLING_MEDIAN_MIN_PERIODS = 5
-
-# Time Priority Window (1.5 years = 540 days)
+# Time Window (1.5 years = 540 days)
 PRIORITY_1_MIN_DAYS = 60
 PRIORITY_1_MAX_DAYS = 180
 PRIORITY_2_MAX_DAYS = 540
 
-# Transcript, Description & Concurrency limits
+# Transcript, Description, Batching & Concurrency limits
 TRANSCRIPT_MAX_CHARS = 250
 DESCRIPTION_MAX_CHARS = 220
+AI_BATCH_CHUNK_SIZE = 25
 DEFAULT_LANGUAGES = ["en", "en-US", "en-GB"]
 MAX_ENRICH_WORKERS = 4
 IP_BLOCK_THRESHOLD = 3
@@ -44,21 +41,20 @@ IP_BLOCK_THRESHOLD = 3
 class TimeZoneSpec:
     code: str
     label: str
-    weight: float
     in_target_window: bool
 
 
 ZONES = {
-    "P1": TimeZoneSpec("P1", "P1 • 60–180d", 1.5, True),
-    "P2": TimeZoneSpec("P2", "P2 • 180–540d", 1.0, True),
-    "RECENT": TimeZoneSpec("RECENT", "Mới (<60d)", 0.3, False),
-    "OLD": TimeZoneSpec("OLD", "Cũ (>540d)", 0.2, False),
-    "UNKNOWN": TimeZoneSpec("UNKNOWN", "Không rõ ngày", 0.5, False),
+    "P1": TimeZoneSpec("P1", "P1 • 60–180d", True),
+    "P2": TimeZoneSpec("P2", "P2 • 180–540d", True),
+    "RECENT": TimeZoneSpec("RECENT", "Mới (<60d)", False),
+    "OLD": TimeZoneSpec("OLD", "Cũ (>540d)", False),
+    "UNKNOWN": TimeZoneSpec("UNKNOWN", "Không rõ ngày", False),
 }
 
 
 def classify_age_days(age_days: int) -> TimeZoneSpec:
-    """Classify a Short's age (in days) into its priority tier."""
+    """Classify a Short's age (in days) into its time window."""
     if age_days < 0:
         return ZONES["UNKNOWN"]
     if PRIORITY_1_MIN_DAYS <= age_days <= PRIORITY_1_MAX_DAYS:
@@ -71,7 +67,7 @@ def classify_age_days(age_days: int) -> TimeZoneSpec:
 
 
 def format_compact_views(num: float) -> str:
-    """Format view counts cleanly for fast scanning (e.g., 18M, 9.9M, 768K, 12.5K)."""
+    """Format view counts cleanly for KPI tiles (e.g., 18M, 9.9M, 768K)."""
     try:
         val = float(num or 0)
     except (TypeError, ValueError):

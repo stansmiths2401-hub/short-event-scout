@@ -1,9 +1,8 @@
-# Shorts Event Scout (v2)
+# Shorts Event Scout (v3)
 
-YouTube Shorts Outlier Radar & Gaming Event Extractor — tối ưu cho **Gemini API Free Tier** và triển khai trên **Streamlit Community Cloud**.
+YouTube Shorts Top Views Radar & Gaming Event Extractor — tối giản hoàn toàn theo **Views**, bảng sắp xếp chuẩn mọi cột và trích xuất sự kiện tự chia batch trên **Gemini API Free Tier**.
 
-## Điểm mới ở bản v2
-- **Thông tin sự kiện chính xác & tra cứu Google 1-click:** Tự động lấy thêm mô tả video (0 thêm request) + Prompt mới bắt Gemini trả về đúng tên thật/nhân vật/boss/glitch/năm kèm cột **Từ khóa Google (EN)** và link **Tra Google**.
-- **Hiển thị Tiêu đề video trực tiếp:** Thay cột `Vùng` bằng `Tiêu đề video` ở cả Tab 1 (Radar) và Tab 2 (Kho Chủ Đề).
-- **Lọc linh hoạt & Trích xuất lại:** Tách rõ `Chỉ P1`, `Chỉ P2`, `Cả P1 + P2 (theo Điểm ưu tiên)`, `Đồng bộ bộ lọc Tab 1`, kèm tùy chọn **Trích xuất lại (ghi đè Cache cũ)**.
-- **Viết tắt Views gọn gàng:** Hiển thị `18M`, `9.9M`, `768K` thay cho chuỗi số dài.
+## Điểm mới ở bản v3
+- **Bỏ hoàn toàn công thức Outlier / Điểm ưu tiên phức tạp:** Lọc và xếp thẳng theo **Views từ cao xuống thấp**.
+- **Sắp xếp chuẩn mọi cột trong bảng:** Cột `Views` giữ dạng số nguyên kết hợp hiển thị rút gọn (`18M`, `9.9M`, `768K`) qua `NumberColumn(format="compact")` nên bấm tiêu đề cột sort chính xác tuyệt đối; cột `Ngày đăng` dùng `DateColumn` và `Tuổi (ngày)` dùng số nguyên chuẩn.
+- **Tự động chia batch 25 video/lượt:** Có thể chạy 50–80 video trong 1 lần bấm mà không sợ model bỏ sót dòng cuối.

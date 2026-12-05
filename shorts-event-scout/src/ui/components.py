@@ -39,15 +39,15 @@ def render_header(last_scan_time: str = "", cached_total: int = 0) -> None:
 
 def render_kpi_strip(
     total_scanned: int,
-    df_outliers: pd.DataFrame,
+    df_shorts: pd.DataFrame,
     cached_in_scan: int,
     channels_count: int,
 ) -> None:
     """Render 4-tile compact numeric strip with tabular-nums alignment."""
-    p1_count = int((df_outliers["zone_code"] == "P1").sum()) if not df_outliers.empty else 0
-    p2_count = int((df_outliers["zone_code"] == "P2").sum()) if not df_outliers.empty else 0
+    p1_count = int((df_shorts["zone_code"] == "P1").sum()) if not df_shorts.empty else 0
+    p2_count = int((df_shorts["zone_code"] == "P2").sum()) if not df_shorts.empty else 0
     in_window = p1_count + p2_count
-    max_views = format_compact_views(df_outliers["views"].max()) if not df_outliers.empty else "0"
+    max_views = format_compact_views(df_shorts["views"].max()) if not df_shorts.empty else "0"
 
     st.markdown(
         f"""
@@ -55,21 +55,21 @@ def render_kpi_strip(
             <div class="kpi-tile">
                 <div class="kpi-label">Shorts Đã Quét</div>
                 <div class="kpi-val">{total_scanned:,}</div>
-                <div class="kpi-meta">{channels_count} kênh • Khung Rolling 41</div>
+                <div class="kpi-meta">{channels_count} kênh • Xếp thuần theo Views</div>
             </div>
             <div class="kpi-tile">
-                <div class="kpi-label">Priority #1 (60–180d)</div>
+                <div class="kpi-label">Khung P1 (60–180d)</div>
                 <div class="kpi-val kpi-val-p1">{p1_count:,}</div>
-                <div class="kpi-meta">Trọng số x1.5 • Ưu tiên remake</div>
+                <div class="kpi-meta">Ưu tiên remake • 2–6 tháng tuổi</div>
             </div>
             <div class="kpi-tile">
-                <div class="kpi-label">Priority #2 (180–540d)</div>
+                <div class="kpi-label">Khung P2 (180–540d)</div>
                 <div class="kpi-val kpi-val-p2">{p2_count:,}</div>
                 <div class="kpi-meta">Tổng khung 1.5 năm: {in_window} video</div>
             </div>
             <div class="kpi-tile">
                 <div class="kpi-label">Đã Cache Sự Kiện</div>
-                <div class="kpi-val kpi-val-info">{cached_in_scan}/{len(df_outliers)}</div>
+                <div class="kpi-val kpi-val-info">{cached_in_scan}/{len(df_shorts)}</div>
                 <div class="kpi-meta">Đỉnh Views: {max_views} • 0 Token khi lặp</div>
             </div>
         </div>
@@ -87,7 +87,7 @@ def _read_secret_api_key() -> str:
 
 
 def render_sidebar(storage: ScoutStorage) -> Dict:
-    """Render structured sidebar controls & SQLite cache backup/restore."""
+    """Render simplified view-based sidebar controls & SQLite cache backup/restore."""
     with st.sidebar:
         st.markdown("### 1. Nguồn Kênh Shorts")
         raw_channels = st.text_area(
@@ -106,32 +106,22 @@ def render_sidebar(storage: ScoutStorage) -> Dict:
             help="300–400 Shorts thường phủ trọn 1.5 năm (540 ngày).",
         )
 
-        st.markdown("### 2. Bộ Lọc Views & Outlier")
-        c1, c2 = st.columns(2)
-        with c1:
-            min_outlier = st.number_input(
-                "Outlier ≥ (x)",
-                min_value=1.5,
-                max_value=30.0,
-                value=2.5,
-                step=0.5,
-            )
-        with c2:
-            min_views = st.number_input(
-                "Views ≥",
-                min_value=0,
-                max_value=50_000_000,
-                value=100_000,
-                step=50_000,
-            )
+        st.markdown("### 2. Bộ Lọc Views")
+        min_views = st.number_input(
+            "Views tối thiểu ≥",
+            min_value=0,
+            max_value=50_000_000,
+            value=100_000,
+            step=50_000,
+        )
 
         max_enrich = st.slider(
-            "Top Outlier kiểm tra ngày & thoại",
+            "Top video Views cao nhất kiểm tra ngày & thoại",
             min_value=10,
             max_value=120,
-            value=50,
+            value=60,
             step=5,
-            help="Chạy 4 luồng song song. Tự động lấy thêm mô tả video nếu IP bị chặn phụ đề.",
+            help="Lấy thẳng Top N video nhiều Views nhất để kiểm tra ngày đăng, mô tả & lời thoại.",
         )
 
         st.markdown("### 3. Gemini API (Free Tier)")
@@ -161,7 +151,6 @@ def render_sidebar(storage: ScoutStorage) -> Dict:
             use_container_width=True,
         )
 
-        # Backup / Restore SQLite Cache
         st.markdown("### 4. Quản Lý Cache (Tiết Kiệm Token)")
         cached_cnt = storage.count_cached_events()
         st.download_button(
@@ -196,7 +185,6 @@ def render_sidebar(storage: ScoutStorage) -> Dict:
     return {
         "raw_channels": raw_channels,
         "max_videos": max_videos,
-        "min_outlier": min_outlier,
         "min_views": min_views,
         "max_enrich": max_enrich,
         "api_key": api_key,
@@ -213,8 +201,8 @@ def render_empty_state() -> None:
             <h4>Sẵn sàng săn Gaming Events trên YouTube Shorts</h4>
             <p>
                 Nhập danh sách kênh đối thủ ở thanh bên trái rồi bấm <b>Bắt đầu quét Shorts</b>.
-                Hệ thống lọc thuần theo <b>Views (Rolling Median)</b>, ưu tiên khung <b>60–180 ngày (P1)</b>,
-                tự lấy mô tả + thoại rút gọn cho Gemini trích xuất đầy đủ <b>Tên sự kiện &amp; Từ khóa Google Research</b>.
+                Hệ thống lọc và xếp thẳng theo <b>Views từ cao xuống thấp</b>, phân khung thời gian
+                <b>P1 (60–180 ngày)</b> / <b>P2 (180–540 ngày)</b>, hỗ trợ bấm tiêu đề cột để sắp xếp trực tiếp.
             </p>
         </div>
         """,

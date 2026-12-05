@@ -1,10 +1,10 @@
-"""Token-optimized Gemini API extractor with factual event details & Google research queries."""
+"""Token-optimized Gemini API extractor with auto-batching (25/call) & Google research queries."""
 
-from typing import Dict, List
+from typing import Callable, Dict, List, Optional
 
 import pandas as pd
 
-from src.config import DESCRIPTION_MAX_CHARS, TRANSCRIPT_MAX_CHARS
+from src.config import AI_BATCH_CHUNK_SIZE, DESCRIPTION_MAX_CHARS, TRANSCRIPT_MAX_CHARS
 from src.storage import ScoutStorage
 
 try:
@@ -87,11 +87,12 @@ def extract_events_with_cache(
     api_key: str,
     model_name: str,
     force_refresh: bool = False,
+    chunk_size: int = AI_BATCH_CHUNK_SIZE,
+    progress_cb: Optional[Callable[[int, int], None]] = None,
 ) -> Dict:
     """
-    Per-video cache diffing pipeline:
-    - If force_refresh=False: send ONLY uncached video_ids to Gemini API (0 tokens for cached items).
-    - If force_refresh=True: re-extract all videos in df_target and overwrite SQLite cache.
+    Per-video cache diffing + automatic chunking (25 videos/call) so 50-80 videos
+    extract cleanly without missing lines or exceeding output quality limits.
     """
     if df_target.empty:
         return {"ok": False, "error": "Không có video nào để trích xuất.", "sent_count": 0, "cached_hits": 0}
@@ -112,10 +113,7 @@ def extract_events_with_cache(
             "sent_count": 0,
             "cached_hits": cached_hits,
             "saved_new": 0,
-            "prompt": "",
         }
-
-    prompt_payload = build_compact_prompt(df_to_send)
 
     if not HAS_GENAI:
         return {
@@ -123,7 +121,6 @@ def extract_events_with_cache(
             "error": "Thư viện `google-genai` chưa được cài đặt.",
             "sent_count": len(df_to_send),
             "cached_hits": cached_hits,
-            "prompt": prompt_payload,
         }
 
     if not api_key.strip():
@@ -132,38 +129,44 @@ def extract_events_with_cache(
             "error": "Chưa có Gemini API Key. Hãy cấu hình Streamlit Secrets hoặc dùng nút Copy Prompt.",
             "sent_count": len(df_to_send),
             "cached_hits": cached_hits,
-            "prompt": prompt_payload,
         }
+
+    total_saved = 0
+    total_to_send = len(df_to_send)
+    chunks = [df_to_send.iloc[i : i + chunk_size] for i in range(0, total_to_send, chunk_size)]
 
     try:
         client = genai.Client(api_key=api_key.strip())
-        response = client.models.generate_content(
-            model=model_name,
-            contents=prompt_payload,
-            config=types.GenerateContentConfig(
-                system_instruction=SYSTEM_INSTRUCTION,
-                temperature=0.1,
-            ),
-        )
-        raw_output = (response.text or "").strip()
-        records = parse_pipe_response(raw_output)
-        saved_new = storage.upsert_ai_events(records, model_used=model_name)
+        for c_idx, chunk_df in enumerate(chunks, start=1):
+            prompt_payload = build_compact_prompt(chunk_df)
+            response = client.models.generate_content(
+                model=model_name,
+                contents=prompt_payload,
+                config=types.GenerateContentConfig(
+                    system_instruction=SYSTEM_INSTRUCTION,
+                    temperature=0.1,
+                ),
+            )
+            raw_output = (response.text or "").strip()
+            records = parse_pipe_response(raw_output)
+            total_saved += storage.upsert_ai_events(records, model_used=model_name)
+            if progress_cb:
+                progress_cb(c_idx, len(chunks))
+
         return {
             "ok": True,
             "error": None,
-            "sent_count": len(df_to_send),
+            "sent_count": total_to_send,
             "cached_hits": cached_hits,
-            "saved_new": saved_new,
-            "prompt": prompt_payload,
-            "raw_output": raw_output,
+            "saved_new": total_saved,
         }
     except Exception as exc:
         return {
             "ok": False,
-            "error": f"Lỗi Gemini API ({model_name}): {exc}",
-            "sent_count": len(df_to_send),
+            "error": f"Lỗi Gemini API ({model_name}) sau khi đã lưu {total_saved} video: {exc}",
+            "sent_count": total_to_send,
             "cached_hits": cached_hits,
-            "prompt": prompt_payload,
+            "saved_new": total_saved,
         }
 
 
