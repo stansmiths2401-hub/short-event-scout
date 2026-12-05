@@ -190,7 +190,7 @@ with tab_radar:
     st.dataframe(
         radar_view,
         use_container_width=True,
-        hide_index=True,
+        hide_index=False,
         height=480,
         column_config={
             "Tiêu đề video": st.column_config.TextColumn("Tiêu đề video", width="large"),
@@ -350,7 +350,7 @@ with tab_events:
             st.dataframe(
                 events_view,
                 use_container_width=True,
-                hide_index=True,
+                hide_index=False,
                 height=460,
                 column_config={
                     "Tiêu đề video": st.column_config.TextColumn("Tiêu đề video", width="medium"),
