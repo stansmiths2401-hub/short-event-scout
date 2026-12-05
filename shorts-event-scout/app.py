@@ -1,4 +1,4 @@
-"""Shorts Event Scout — Main Application Entrypoint (v3: Pure Views & Sortable Tables)."""
+"""Shorts Event Scout — Main Application Entrypoint (v3.1: All Times Filter + 1-Based Index)."""
 
 from datetime import datetime
 from typing import List
@@ -121,7 +121,9 @@ if df_scan.empty:
 
 # Ensure clean native data types so every column sorts accurately in st.dataframe
 df_scan["views"] = pd.to_numeric(df_scan["views"], errors="coerce").fillna(0).astype("int64")
-df_scan["age_days_clean"] = df_scan["age_days"].apply(lambda x: int(x) if pd.notna(x) and int(x) >= 0 else pd.NA).astype("Int64")
+df_scan["age_days_clean"] = df_scan["age_days"].apply(
+    lambda x: int(x) if pd.notna(x) and int(x) >= 0 else pd.NA
+).astype("Int64")
 df_scan["upload_date_dt"] = pd.to_datetime(df_scan["upload_date"], format="%Y-%m-%d", errors="coerce")
 
 cached_map = storage.get_cached_events(df_scan["video_id"].tolist())
@@ -151,19 +153,22 @@ tab_radar, tab_events = st.tabs(["1. Radar Top Views Shorts", "2. Kho Chủ Đ�
 
 with tab_radar:
     available_zones = df_scan["zone_label"].unique().tolist()
-    default_zones = [z for z in available_zones if z.startswith(("P1", "P2"))] or available_zones
+    zone_options = ["All times"] + available_zones
 
     selected_zones = st.multiselect(
         "Lọc theo khung thời gian (bấm vào tiêu đề bất kỳ cột nào trong bảng để sắp xếp):",
-        options=available_zones,
-        default=default_zones,
+        options=zone_options,
+        default=["All times"],
         key="radar_selected_zones",
     )
-    df_radar = (
-        df_scan[df_scan["zone_label"].isin(selected_zones)]
-        .sort_values(by="views", ascending=False)
-        .reset_index(drop=True)
-    )
+    if "All times" in selected_zones:
+        df_radar = df_scan.sort_values(by="views", ascending=False).reset_index(drop=True)
+    else:
+        df_radar = (
+            df_scan[df_scan["zone_label"].isin(selected_zones)]
+            .sort_values(by="views", ascending=False)
+            .reset_index(drop=True)
+        )
 
     radar_view = df_radar[
         [
@@ -186,6 +191,7 @@ with tab_radar:
             "link": "Shorts",
         }
     )
+    radar_view.index = range(1, len(radar_view) + 1)
 
     st.dataframe(
         radar_view,
@@ -202,11 +208,12 @@ with tab_radar:
     )
 
 with tab_events:
-    col_scope, col_limit = st.columns([2.2, 1.0])
+    col_scope, col_limit = st.columns([2.4, 1.0])
     with col_scope:
         scope_choice = st.radio(
             "Phạm vi lọc video để trích xuất (xếp theo Views giảm dần):",
             options=[
+                "All times",
                 "Chỉ P1 (60–180d)",
                 "Chỉ P2 (180–540d)",
                 "Cả P1 + P2 (60–540d)",
@@ -216,15 +223,20 @@ with tab_events:
             horizontal=True,
         )
 
-    if scope_choice == "Chỉ P1 (60–180d)":
+    if scope_choice == "All times":
+        df_pool = df_scan.sort_values(by="views", ascending=False).copy()
+    elif scope_choice == "Chỉ P1 (60–180d)":
         df_pool = df_scan[df_scan["zone_code"] == "P1"].sort_values(by="views", ascending=False).copy()
     elif scope_choice == "Chỉ P2 (180–540d)":
         df_pool = df_scan[df_scan["zone_code"] == "P2"].sort_values(by="views", ascending=False).copy()
     elif scope_choice == "Cả P1 + P2 (60–540d)":
         df_pool = df_scan[df_scan["zone_code"].isin(["P1", "P2"])].sort_values(by="views", ascending=False).copy()
     else:
-        synced_zones = st.session_state.get("radar_selected_zones", available_zones)
-        df_pool = df_scan[df_scan["zone_label"].isin(synced_zones)].sort_values(by="views", ascending=False).copy()
+        synced_zones = st.session_state.get("radar_selected_zones", ["All times"])
+        if "All times" in synced_zones:
+            df_pool = df_scan.sort_values(by="views", ascending=False).copy()
+        else:
+            df_pool = df_scan[df_scan["zone_label"].isin(synced_zones)].sort_values(by="views", ascending=False).copy()
 
     with col_limit:
         max_pick = min(80, len(df_pool))
@@ -347,6 +359,8 @@ with tab_events:
                     "link": "Shorts",
                 }
             )
+            events_view.index = range(1, len(events_view) + 1)
+
             st.dataframe(
                 events_view,
                 use_container_width=True,
